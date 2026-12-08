@@ -1,0 +1,8 @@
+langchain-google-genai
+langchain-chroma
+langgraph
+fastapi
+uvicorn
+pandas
+plotly
+python-dotenv

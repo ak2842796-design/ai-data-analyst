@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Data Analyst</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+<style>
+  :root { --bg:#f6f7fb; --card:#fff; --text:#1c2333; --muted:#6b7385; --accent:#4f46e5; --border:#e3e6ef; --err:#c62828; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12141c; --card:#1b1f2b; --text:#e8eaf2; --muted:#9aa2b8; --accent:#8b83ff; --border:#2c3244; --err:#ef7b7b; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { padding:20px 16px 8px; text-align:center; }
+  header h1 { margin:0; font-size:1.4rem; }
+  header p { margin:4px 0 0; color:var(--muted); font-size:.9rem; }
+  main { max-width:900px; margin:0 auto; padding:8px 16px 140px; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin:12px 0 20px; }
+  .chip { border:1px solid var(--border); background:var(--card); color:var(--text); padding:8px 12px; border-radius:999px; cursor:pointer; font-size:.85rem; }
+  .chip:hover { border-color:var(--accent); }
+  .user { margin:16px 0 8px auto; max-width:80%; background:var(--accent); color:#fff; padding:10px 14px; border-radius:14px 14px 2px 14px; width:fit-content; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; margin:8px 0 16px; }
+  .card p { margin:0 0 10px; line-height:1.55; }
+  .muted { color:var(--muted); }
+  .err { color:var(--err); }
+  .insight { border-left:3px solid var(--accent); padding-left:10px; }
+  .chart { width:100%; min-height:320px; margin:8px 0; }
+  .tablewrap { overflow-x:auto; margin:8px 0; }
+  table { border-collapse:collapse; width:100%; font-size:.85rem; }
+  th, td { text-align:left; padding:6px 10px; border-bottom:1px solid var(--border); white-space:nowrap; }
+  th { color:var(--muted); font-weight:600; }
+  details summary { cursor:pointer; color:var(--muted); font-size:.85rem; }
+  pre { background:var(--bg); padding:10px; border-radius:8px; overflow-x:auto; font-size:.8rem; }
+  footer { position:fixed; left:0; right:0; bottom:0; background:var(--bg); border-top:1px solid var(--border); padding:12px 16px; }
+  form { max-width:900px; margin:0 auto; display:flex; gap:8px; }
+  input { flex:1; padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); font-size:1rem; }
+  button.send { padding:0 20px; border:0; border-radius:10px; background:var(--accent); color:#fff; font-size:1rem; cursor:pointer; }
+  button.send:disabled { opacity:.5; cursor:wait; }
+    .topic { width:100%; text-align:center; color:var(--muted); font-size:.8rem; margin:6px 0 -2px; }
+  .follow { margin-top:12px; padding-top:10px; border-top:1px dashed var(--border); }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Data Analyst</h1>
+  <p>Olist e-commerce data se English mein sawal poochho</p>
+</header>
+
+<main>
+  <div class="chips" id="chips"></div>
+  <div id="feed"></div>
+</main>
+
+<footer>
+  <form id="form">
+    <input id="q" type="text" maxlength="300" placeholder="Jaise: Which 5 states have the most customers?" autocomplete="off" required>
+    <button class="send" id="send" type="submit">Ask</button>
+  </form>
+</footer>
+
+<script>
+const TOPICS = {
+  "Sales": [
+    "Top 5 product categories by number of items sold",
+    "Monthly total payment value in 2017"
+  ],
+  "Customers": [
+    "Which 5 states have the most customers?",
+    "Top 5 customer cities by number of customers"
+  ],
+  "Delivery": [
+    "Average delivery time in days for delivered orders",
+    "How many delivered orders arrived later than the estimated date?"
+  ],
+  "Reviews": [
+    "Average review score by order status",
+    "How many reviews have a score of 5?"
+  ],
+  "Payments": [
+    "Total payment value by payment type",
+    "Which payment type is used the most?"
+  ]
+};
+
+const feed = document.getElementById("feed");
+const form = document.getElementById("form");
+const input = document.getElementById("q");
+const sendBtn = document.getElementById("send");
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+function fmt(v) {
+  return typeof v === "number" ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(v ?? "");
+}
+
+function renderResult(card, d) {
+  card.replaceChildren();
+
+  (d.answer || "").split("\n").filter(l => l.trim()).forEach(line => {
+    const p = el("p", line.trim().startsWith("Insight:") ? "insight" : "", line.trim());
+    card.append(p);
+  });
+  if (d.refused) return;
+
+  if (d.chart) {
+    const div = el("div", "chart");
+    card.append(div);
+    Plotly.newPlot(div, d.chart.data, d.chart.layout, { responsive: true, displaylogo: false });
+  }
+
+  if (d.table && d.table.data.length) {
+    const wrap = el("div", "tablewrap");
+    const t = el("table");
+    const head = el("tr");
+    d.table.columns.forEach(c => head.append(el("th", "", c)));
+    t.append(head);
+    d.table.data.slice(0, 15).forEach(row => {
+      const tr = el("tr");
+      row.forEach(v => tr.append(el("td", "", fmt(v))));
+      t.append(tr);
+    });
+    wrap.append(t);
+    card.append(wrap);
+    if (d.table.data.length > 15) card.append(el("p", "muted", `Pehli 15 rows dikha raha hoon (total ${d.table.data.length}).`));
+  }
+
+  if (d.sql) {
+    const det = el("details");
+    det.append(el("summary", "", "Generated SQL dekho"));
+    det.append(el("pre", "", d.sql));
+    card.append(det);
+  }
+}
+async function showFollowups(card, question, answer) {
+  try {
+    const res = await fetch("/followups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question, answer: answer.slice(0, 2000) })
+    });
+    const data = await res.json();
+    if (!data.questions || !data.questions.length) return;
+    const box = el("div", "follow");
+    box.append(el("p", "muted", "Aage ye bhi puchh sakte ho:"));
+    const row = el("div", "chips");
+    row.style.justifyContent = "flex-start";
+    data.questions.forEach(text => {
+      const b = el("button", "chip", text);
+      b.type = "button";
+      b.addEventListener("click", () => ask(text));
+      row.append(b);
+    });
+    box.append(row);
+    card.append(box);
+  } catch (e) { /* follow-up na aaye to koi dikkat nahi */ }
+}
+
+async function ask(question) {
+  feed.append(el("div", "user", question));
+  const card = el("div", "card");
+  card.append(el("p", "muted", "Soch raha hoon..."));
+  feed.append(card);
+  card.scrollIntoView({ behavior: "smooth", block: "end" });
+
+  sendBtn.disabled = true;
+  try {
+    const res = await fetch("/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      const msg = typeof data.detail === "string" ? data.detail : "Sawal 3 se 300 characters ke beech ka hona chahiye.";
+      throw new Error(msg);
+    }
+    renderResult(card, data);
+    if (!data.refused && data.answer) showFollowups(card, question, data.answer);
+  } catch (e) {
+    card.replaceChildren(el("p", "err", "Error: " + e.message));
+  } finally {
+    sendBtn.disabled = false;
+    card.scrollIntoView({ behavior: "smooth", block: "end" });
+  }
+}
+
+form.addEventListener("submit", e => {
+  e.preventDefault();
+  const q = input.value.trim();
+  if (!q) return;
+  input.value = "";
+  ask(q);
+});
+const chipsBox = document.getElementById("chips");
+Object.entries(TOPICS).forEach(([topic, qs]) => {
+  chipsBox.append(el("div", "topic", topic));
+  qs.forEach(text => {
+    const b = el("button", "chip", text);
+    b.type = "button";
+    b.addEventListener("click", () => ask(text));
+    chipsBox.append(b);
+  });
+});
+
+</script>
+</body>
+</html>
