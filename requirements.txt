@@ -5,4 +5,4 @@ fastapi
 uvicorn
 pandas
 plotly
-python-dotenv
+python-dotenvpython-multipart

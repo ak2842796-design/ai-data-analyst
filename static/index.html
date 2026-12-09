@@ -16,13 +16,19 @@
   header h1 { margin:0; font-size:1.4rem; }
   header p { margin:4px 0 0; color:var(--muted); font-size:.9rem; }
   main { max-width:900px; margin:0 auto; padding:8px 16px 140px; }
+  .bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center; margin:8px 0 4px; }
+  .pill { background:var(--card); border:1px solid var(--border); border-radius:999px; padding:6px 12px; font-size:.82rem; }
+  .linkbtn { background:none; border:0; color:var(--accent); cursor:pointer; font-size:.82rem; text-decoration:underline; }
   .chips { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; margin:12px 0 20px; }
   .chip { border:1px solid var(--border); background:var(--card); color:var(--text); padding:8px 12px; border-radius:999px; cursor:pointer; font-size:.85rem; }
   .chip:hover { border-color:var(--accent); }
+  .topic { width:100%; text-align:center; color:var(--muted); font-size:.8rem; margin:6px 0 -2px; }
+  .follow { margin-top:12px; padding-top:10px; border-top:1px dashed var(--border); }
   .user { margin:16px 0 8px auto; max-width:80%; background:var(--accent); color:#fff; padding:10px 14px; border-radius:14px 14px 2px 14px; width:fit-content; }
   .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; margin:8px 0 16px; }
   .card p { margin:0 0 10px; line-height:1.55; }
   .muted { color:var(--muted); }
+  .small { font-size:.8rem; }
   .err { color:var(--err); }
   .insight { border-left:3px solid var(--accent); padding-left:10px; }
   .chart { width:100%; min-height:320px; margin:8px 0; }
@@ -34,26 +40,29 @@
   pre { background:var(--bg); padding:10px; border-radius:8px; overflow-x:auto; font-size:.8rem; }
   footer { position:fixed; left:0; right:0; bottom:0; background:var(--bg); border-top:1px solid var(--border); padding:12px 16px; }
   form { max-width:900px; margin:0 auto; display:flex; gap:8px; }
-  input { flex:1; padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); font-size:1rem; }
+  input[type=text] { flex:1; min-width:0; padding:12px 14px; border-radius:10px; border:1px solid var(--border); background:var(--card); color:var(--text); font-size:1rem; }
   button.send { padding:0 20px; border:0; border-radius:10px; background:var(--accent); color:#fff; font-size:1rem; cursor:pointer; }
-  button.send:disabled { opacity:.5; cursor:wait; }
-    .topic { width:100%; text-align:center; color:var(--muted); font-size:.8rem; margin:6px 0 -2px; }
-  .follow { margin-top:12px; padding-top:10px; border-top:1px dashed var(--border); }
+  button.attach { padding:0 14px; border:1px solid var(--border); border-radius:10px; background:var(--card); color:var(--text); font-size:.9rem; cursor:pointer; white-space:nowrap; }
+  button.attach:hover { border-color:var(--accent); }
+  button:disabled { opacity:.5; cursor:wait; }
 </style>
 </head>
 <body>
 <header>
   <h1>AI Data Analyst</h1>
-  <p>Olist e-commerce data se English mein sawal poochho</p>
+  <p>English mein sawal poochho. Olist demo data pe, ya apni CSV upload karke</p>
 </header>
 
 <main>
+  <div class="bar" id="bar"></div>
   <div class="chips" id="chips"></div>
   <div id="feed"></div>
 </main>
 
 <footer>
   <form id="form">
+    <input type="file" id="file" accept=".csv" hidden>
+    <button type="button" class="attach" id="attach" title="Apni CSV file upload karo">Upload CSV</button>
     <input id="q" type="text" maxlength="300" placeholder="Jaise: Which 5 states have the most customers?" autocomplete="off" required>
     <button class="send" id="send" type="submit">Ask</button>
   </form>
@@ -83,10 +92,18 @@ const TOPICS = {
   ]
 };
 
+const DEFAULT_LABEL = "Olist e-commerce (demo)";
+let datasetId = null;
+let datasetLabel = DEFAULT_LABEL;
+
 const feed = document.getElementById("feed");
 const form = document.getElementById("form");
 const input = document.getElementById("q");
 const sendBtn = document.getElementById("send");
+const fileInput = document.getElementById("file");
+const attachBtn = document.getElementById("attach");
+const bar = document.getElementById("bar");
+const chipsBox = document.getElementById("chips");
 
 function el(tag, cls, text) {
   const e = document.createElement(tag);
@@ -99,6 +116,57 @@ function fmt(v) {
   return typeof v === "number" ? v.toLocaleString(undefined, { maximumFractionDigits: 2 }) : String(v ?? "");
 }
 
+function notice(message) {
+  const card = el("div", "card");
+  card.append(el("p", "err", message));
+  feed.append(card);
+  card.scrollIntoView({ behavior: "smooth", block: "end" });
+}
+
+/* ---------- dataset bar + chips ---------- */
+function renderBar() {
+  bar.replaceChildren();
+  bar.append(el("span", "pill", "Dataset: " + datasetLabel));
+  if (datasetId) {
+    const b = el("button", "linkbtn", "Olist demo pe wapas jao");
+    b.type = "button";
+    b.addEventListener("click", resetToOlist);
+    bar.append(b);
+  }
+}
+
+function chip(text) {
+  const b = el("button", "chip", text);
+  b.type = "button";
+  b.addEventListener("click", () => ask(text));
+  return b;
+}
+
+function renderTopicChips() {
+  chipsBox.replaceChildren();
+  Object.entries(TOPICS).forEach(([topic, qs]) => {
+    chipsBox.append(el("div", "topic", topic));
+    qs.forEach(text => chipsBox.append(chip(text)));
+  });
+}
+
+function renderStarterChips(questions) {
+  chipsBox.replaceChildren();
+  if (!questions.length) return;
+  chipsBox.append(el("div", "topic", "Ye sawal try karo"));
+  questions.forEach(text => chipsBox.append(chip(text)));
+}
+
+function resetToOlist() {
+  datasetId = null;
+  datasetLabel = DEFAULT_LABEL;
+  input.placeholder = "Jaise: Which 5 states have the most customers?";
+  feed.replaceChildren();
+  renderBar();
+  renderTopicChips();
+}
+
+/* ---------- results ---------- */
 function renderResult(card, d) {
   card.replaceChildren();
 
@@ -137,12 +205,13 @@ function renderResult(card, d) {
     card.append(det);
   }
 }
-async function showFollowups(card, question, answer) {
+
+async function showFollowups(card, question, answer, forDataset) {
   try {
     const res = await fetch("/followups", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, answer: answer.slice(0, 2000) })
+      body: JSON.stringify({ question, answer: answer.slice(0, 2000), dataset_id: forDataset })
     });
     const data = await res.json();
     if (!data.questions || !data.questions.length) return;
@@ -150,18 +219,14 @@ async function showFollowups(card, question, answer) {
     box.append(el("p", "muted", "Aage ye bhi puchh sakte ho:"));
     const row = el("div", "chips");
     row.style.justifyContent = "flex-start";
-    data.questions.forEach(text => {
-      const b = el("button", "chip", text);
-      b.type = "button";
-      b.addEventListener("click", () => ask(text));
-      row.append(b);
-    });
+    data.questions.forEach(text => row.append(chip(text)));
     box.append(row);
     card.append(box);
   } catch (e) { /* follow-up na aaye to koi dikkat nahi */ }
 }
 
 async function ask(question) {
+  const usedDataset = datasetId;
   feed.append(el("div", "user", question));
   const card = el("div", "card");
   card.append(el("p", "muted", "Soch raha hoon..."));
@@ -173,7 +238,7 @@ async function ask(question) {
     const res = await fetch("/ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question })
+      body: JSON.stringify({ question, dataset_id: usedDataset })
     });
     const data = await res.json();
     if (!res.ok) {
@@ -181,7 +246,7 @@ async function ask(question) {
       throw new Error(msg);
     }
     renderResult(card, data);
-    if (!data.refused && data.answer) showFollowups(card, question, data.answer);
+    if (!data.refused && data.answer) showFollowups(card, question, data.answer, usedDataset);
   } catch (e) {
     card.replaceChildren(el("p", "err", "Error: " + e.message));
   } finally {
@@ -190,6 +255,61 @@ async function ask(question) {
   }
 }
 
+/* ---------- upload ---------- */
+attachBtn.addEventListener("click", () => fileInput.click());
+
+fileInput.addEventListener("change", async () => {
+  const f = fileInput.files[0];
+  fileInput.value = "";
+  if (!f) return;
+  if (!f.name.toLowerCase().endsWith(".csv")) { notice("Sirf .csv file chalegi."); return; }
+  if (f.size > 10 * 1024 * 1024) { notice("File 10 MB se badi hai."); return; }
+
+  attachBtn.disabled = true;
+  attachBtn.textContent = "Upload ho raha hai...";
+  try {
+    const fd = new FormData();
+    fd.append("file", f);
+    const res = await fetch("/upload", { method: "POST", body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Upload fail hua.");
+
+    datasetId = data.dataset_id;
+    datasetLabel = `${f.name} (${data.rows.toLocaleString()} rows, ${data.columns.length} columns)`;
+    input.placeholder = "Apni file ke baare mein puchho...";
+    feed.replaceChildren();
+    renderBar();
+    renderStarterChips([]);
+
+    const card = el("div", "card");
+    card.append(el("p", "", "File upload ho gayi. Ab tum is file pe sawal puchh sakte ho."));
+    card.append(el("p", "muted", "Columns: " + data.columns.map(c => `${c.name} (${c.type})`).join(", ")));
+    card.append(el("p", "muted small",
+      "Privacy: file 24 ghante baad delete ho jati hai. Schema aur kuch sample rows AI model ko bheje jaate hain, isliye sensitive ya personal data upload mat karo."));
+    feed.append(card);
+
+    // starter questions: existing /followups endpoint se (koi naya server code nahi)
+    const cols = data.columns.map(c => c.name).join(", ").slice(0, 1500);
+    const r2 = await fetch("/followups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question: "Describe this dataset",
+        answer: "The dataset has these columns: " + cols,
+        dataset_id: datasetId
+      })
+    });
+    const d2 = await r2.json();
+    renderStarterChips(d2.questions || []);
+  } catch (e) {
+    notice("Upload error: " + e.message);
+  } finally {
+    attachBtn.disabled = false;
+    attachBtn.textContent = "Upload CSV";
+  }
+});
+
+/* ---------- init ---------- */
 form.addEventListener("submit", e => {
   e.preventDefault();
   const q = input.value.trim();
@@ -197,17 +317,9 @@ form.addEventListener("submit", e => {
   input.value = "";
   ask(q);
 });
-const chipsBox = document.getElementById("chips");
-Object.entries(TOPICS).forEach(([topic, qs]) => {
-  chipsBox.append(el("div", "topic", topic));
-  qs.forEach(text => {
-    const b = el("button", "chip", text);
-    b.type = "button";
-    b.addEventListener("click", () => ask(text));
-    chipsBox.append(b);
-  });
-});
 
+renderBar();
+renderTopicChips();
 </script>
 </body>
 </html>

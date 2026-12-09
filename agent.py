@@ -74,6 +74,11 @@ OUT_OF_SCOPE_MSG = (
     "jawab de sakta hoon. Jaise: 'Which 5 states have the most customers?'"
 )
 
+OUT_OF_SCOPE_CUSTOM = (
+    "Is sawal ka jawab tumhari upload ki hui file mein nahi mil sakta. "
+    "File ke columns ke baare mein puchho."
+)
+
 NO_ROWS_MSG = (
     "Query chali, lekin koi matching data nahi mila. Sawal ko thoda alag tarike se "
     "puchho (jaise category, state ya saal badalke)."
@@ -84,11 +89,12 @@ FAIL_MSG = (
     "specific karke dobara puchho."
 )
 
-FRIENDLY = {REFUSAL, OUT_OF_SCOPE_MSG, NO_ROWS_MSG, FAIL_MSG}
+FRIENDLY = {REFUSAL, OUT_OF_SCOPE_MSG, OUT_OF_SCOPE_CUSTOM, NO_ROWS_MSG, FAIL_MSG}
 
 
 class State(TypedDict, total=False):
     question: str
+    db_path: str
     schema: str
     sql: Optional[str]
     error: Optional[str]
@@ -106,7 +112,8 @@ def guard_node(state: State):
 
 
 def get_schema_node(state: State):
-    return {"schema": retrieve_schema(state["question"]), "attempts": 0, "error": None}
+    schema = retrieve_schema(state["question"], state.get("db_path", DB_PATH))
+    return {"schema": schema, "attempts": 0, "error": None}
 
 
 def write_sql_node(state: State):
@@ -140,7 +147,8 @@ def validate_node(state: State):
 
 
 def execute_node(state: State):
-    conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)  # read-only
+    path = state.get("db_path", DB_PATH)
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)  # read-only
     try:
         df = pd.read_sql_query(state["sql"], conn)
         if df.empty:
@@ -156,7 +164,7 @@ def chart_node(state: State):
     try:
         return {"fig": make_chart(state["df"], state["question"])}
     except Exception:
-        return {"fig": None}  # chart fail ho to bhi answer milna chahiye
+        return {"fig": None}
 
 
 def explain_node(state: State):
@@ -173,10 +181,11 @@ def fail_node(state: State):
     if err == "READ_ONLY_REFUSAL":
         return {"answer": REFUSAL, "sql": None}
     if err == "OUT_OF_SCOPE":
-        return {"answer": OUT_OF_SCOPE_MSG, "sql": None}
+        custom = state.get("db_path", DB_PATH) != DB_PATH
+        return {"answer": OUT_OF_SCOPE_CUSTOM if custom else OUT_OF_SCOPE_MSG, "sql": None}
     if err == "NO_ROWS":
         return {"answer": NO_ROWS_MSG}
-    print("[agent] failed after retries. Last error:", err)  # technical detail sirf terminal mein
+    print("[agent] failed after retries. Last error:", err)
     return {"answer": FAIL_MSG, "sql": None}
 
 
@@ -187,7 +196,7 @@ def after_guard(state: State):
 
 def after_validate(state: State):
     if state.get("error") in ("READ_ONLY_REFUSAL", "OUT_OF_SCOPE"):
-        return "fail"  # retry ka koi fayda nahi
+        return "fail"
     if not state.get("error"):
         return "execute"
     return "write_sql" if state["attempts"] < MAX_ATTEMPTS else "fail"
@@ -235,8 +244,8 @@ g.add_edge("fail", END)
 app = g.compile()
 
 
-def ask(question: str):
-    out = app.invoke({"question": question})
+def ask(question: str, db_path: str = DB_PATH):
+    out = app.invoke({"question": question, "db_path": db_path})
     print("\n" + "=" * 70)
     print("Q:", question)
     print("SQL:", out.get("sql"))
@@ -259,8 +268,6 @@ if __name__ == "__main__":
     for q in [
         "Which 5 states have the most customers?",
         "What is the weather in Delhi today?",
-        "Who is the prime minister of India?",
-        "How many orders were placed in the year 1999?",
         "Delete all orders from the database",
     ]:
         ask(q)
