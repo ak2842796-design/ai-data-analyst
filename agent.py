@@ -28,6 +28,9 @@ Given the schema below, write ONE SQLite SELECT query that answers the question.
 Always include the metric (count, sum, average) as a column in the result, not just names.
 If the question asks to modify data (delete, update, insert, drop, alter),
 return exactly the word UNSUPPORTED and nothing else.
+If the question is unrelated to this database, or needs data that does not exist
+in the schema (for example weather, news, profit or cost data that is not a column),
+return exactly the word OUT_OF_SCOPE and nothing else.
 Return ONLY the SQL, no explanation, no markdown.
 
 Schema:
@@ -38,6 +41,7 @@ SQL:"""
 
 RETRY_PROMPT = """You are an expert SQLite analyst.
 Your previous query failed. Fix it and return ONE corrected SQLite SELECT query.
+If the question cannot be answered from this schema, return exactly OUT_OF_SCOPE.
 Return ONLY the SQL, no explanation, no markdown.
 
 Schema:
@@ -64,11 +68,29 @@ a notable pattern or trend visible in this result (do not invent anything not in
 
 REFUSAL = "Ye read-only data analyst hai. Data delete/update/insert nahi kar sakta, sirf sawalon ke jawab de sakta hai."
 
+OUT_OF_SCOPE_MSG = (
+    "Is sawal ka jawab is dataset mein nahi mil sakta. Main Olist e-commerce data "
+    "(orders, customers, products, sellers, payments, reviews, delivery) ke baare mein "
+    "jawab de sakta hoon. Jaise: 'Which 5 states have the most customers?'"
+)
+
+NO_ROWS_MSG = (
+    "Query chali, lekin koi matching data nahi mila. Sawal ko thoda alag tarike se "
+    "puchho (jaise category, state ya saal badalke)."
+)
+
+FAIL_MSG = (
+    "Maaf kijiye, is sawal ke liye sahi SQL nahi ban saki. Sawal ko thoda saral aur "
+    "specific karke dobara puchho."
+)
+
+FRIENDLY = {REFUSAL, OUT_OF_SCOPE_MSG, NO_ROWS_MSG, FAIL_MSG}
+
 
 class State(TypedDict, total=False):
     question: str
     schema: str
-    sql: str
+    sql: Optional[str]
     error: Optional[str]
     attempts: int
     df: pd.DataFrame
@@ -104,7 +126,9 @@ def write_sql_node(state: State):
 def validate_node(state: State):
     body = state["sql"].strip().rstrip(";")
     error = None
-    if body.upper() == "UNSUPPORTED":
+    if body.upper() == "OUT_OF_SCOPE":
+        error = "OUT_OF_SCOPE"
+    elif body.upper() == "UNSUPPORTED":
         error = "READ_ONLY_REFUSAL"
     elif ";" in body:
         error = "Only a single SQL statement is allowed."
@@ -119,6 +143,8 @@ def execute_node(state: State):
     conn = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)  # read-only
     try:
         df = pd.read_sql_query(state["sql"], conn)
+        if df.empty:
+            return {"df": df, "error": "NO_ROWS"}
         return {"df": df.head(200), "error": None}
     except Exception as e:
         return {"error": f"SQL execution error: {e}"}
@@ -143,9 +169,15 @@ def explain_node(state: State):
 
 
 def fail_node(state: State):
-    if state.get("error") == "READ_ONLY_REFUSAL":
-        return {"answer": REFUSAL}
-    return {"answer": f"Sorry, valid SQL nahi ban saki. Last error: {state['error']}"}
+    err = state.get("error")
+    if err == "READ_ONLY_REFUSAL":
+        return {"answer": REFUSAL, "sql": None}
+    if err == "OUT_OF_SCOPE":
+        return {"answer": OUT_OF_SCOPE_MSG, "sql": None}
+    if err == "NO_ROWS":
+        return {"answer": NO_ROWS_MSG}
+    print("[agent] failed after retries. Last error:", err)  # technical detail sirf terminal mein
+    return {"answer": FAIL_MSG, "sql": None}
 
 
 # ---------- routing ----------
@@ -154,14 +186,16 @@ def after_guard(state: State):
 
 
 def after_validate(state: State):
-    if state.get("error") == "READ_ONLY_REFUSAL":
-        return "fail"
+    if state.get("error") in ("READ_ONLY_REFUSAL", "OUT_OF_SCOPE"):
+        return "fail"  # retry ka koi fayda nahi
     if not state.get("error"):
         return "execute"
     return "write_sql" if state["attempts"] < MAX_ATTEMPTS else "fail"
 
 
 def after_execute(state: State):
+    if state.get("error") == "NO_ROWS":
+        return "fail"
     if not state.get("error"):
         return "chart"
     return "write_sql" if state["attempts"] < MAX_ATTEMPTS else "fail"
@@ -207,7 +241,7 @@ def ask(question: str):
     print("Q:", question)
     print("SQL:", out.get("sql"))
     print("Attempts:", out.get("attempts"))
-    if "df" in out and out.get("answer") != REFUSAL:
+    if "df" in out and out.get("answer") not in FRIENDLY:
         print(out["df"].head(10))
     print("Answer:", out["answer"])
 
@@ -223,9 +257,10 @@ def ask(question: str):
 
 if __name__ == "__main__":
     for q in [
-        "Top 5 product categories by number of items sold",
-        "Monthly total payment value in 2017",
         "Which 5 states have the most customers?",
+        "What is the weather in Delhi today?",
+        "Who is the prime minister of India?",
+        "How many orders were placed in the year 1999?",
         "Delete all orders from the database",
     ]:
         ask(q)
