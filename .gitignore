@@ -5,3 +5,4 @@ chroma_schema/
 venv/
 __pycache__/
 charts/
+main.py
