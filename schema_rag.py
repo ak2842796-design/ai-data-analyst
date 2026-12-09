@@ -1,3 +1,4 @@
+import os
 import shutil
 import sqlite3
 
@@ -8,7 +9,7 @@ from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
 load_dotenv()
 
-DB_PATH = "olist.db"
+DB_PATH = os.getenv("OLIST_DB", "olist.db")
 CHROMA_DIR = "chroma_schema"
 
 emb = GoogleGenerativeAIEmbeddings(model="models/gemini-embedding-001")

@@ -1,3 +1,4 @@
+import os
 import re
 import sqlite3
 import pandas as pd
@@ -7,7 +8,7 @@ from schema_rag import retrieve_schema
 
 load_dotenv()
 
-DB_PATH = "olist.db"
+DB_PATH = os.getenv("OLIST_DB", "olist.db")
 MODEL = "gemini-3.5-flash-lite"
 
 llm = ChatGoogleGenerativeAI(model=MODEL)

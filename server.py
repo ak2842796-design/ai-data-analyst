@@ -1,8 +1,11 @@
 import json
+import time
 import traceback
+from collections import defaultdict, deque
+from datetime import date
 from typing import Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -14,6 +17,35 @@ from text2sql import DB_PATH, llm, to_text
 from upload import MAX_BYTES, csv_to_db, db_path_for
 
 app = FastAPI(title="AI Data Analyst")
+
+# ---------- rate limits (demo ko misuse se bachane ke liye) ----------
+HITS = defaultdict(deque)
+LIMIT = 16  # requests per IP per minute
+WINDOW = 60
+DAILY_CAP = 300  # poore demo ke liye roz ke max sawal
+_day = {"day": date.today(), "count": 0}
+
+
+def check_rate(request: Request):
+    # basic protection: proxy ke peeche IP header se, asli guard DAILY_CAP hai
+    fwd = request.headers.get("x-forwarded-for", "")
+    ip = fwd.split(",")[0].strip() or (request.client.host if request.client else "unknown")
+    now = time.time()
+    q = HITS[ip]
+    while q and now - q[0] > WINDOW:
+        q.popleft()
+    if len(q) >= LIMIT:
+        raise HTTPException(status_code=429, detail="Bahut saare sawal ek saath. 1 minute ruko aur dobara try karo.")
+    q.append(now)
+
+
+def check_daily():
+    today = date.today()
+    if _day["day"] != today:
+        _day["day"], _day["count"] = today, 0
+    if _day["count"] >= DAILY_CAP:
+        raise HTTPException(status_code=429, detail="Aaj ka demo limit khatam ho gaya. Kal try karo, ya GitHub se clone karke khud chalao.")
+    _day["count"] += 1
 
 
 class Query(BaseModel):
@@ -28,8 +60,9 @@ class FollowReq(BaseModel):
 
 
 @app.post("/upload")
-async def upload(file: UploadFile = File(...)):
-    data = await file.read(MAX_BYTES + 1)  # limit se zyada kabhi memory mein nahi padhte
+async def upload(request: Request, file: UploadFile = File(...)):
+    check_rate(request)
+    data = await file.read(MAX_BYTES + 1)
     try:
         return csv_to_db(file.filename or "data.csv", data)
     except ValueError as e:
@@ -37,13 +70,15 @@ async def upload(file: UploadFile = File(...)):
 
 
 @app.post("/ask")
-def ask(q: Query):
+def ask(q: Query, request: Request):
+    check_rate(request)
     question = q.question.strip()
     try:
         db_path = db_path_for(q.dataset_id) if q.dataset_id else DB_PATH
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    check_daily()
     try:
         out = agent_graph.invoke({"question": question, "db_path": db_path})
     except Exception:
@@ -63,7 +98,8 @@ def ask(q: Query):
 
 
 @app.post("/followups")
-def followups(r: FollowReq):
+def followups(r: FollowReq, request: Request):
+    check_rate(request)
     if r.dataset_id:
         try:
             schema = full_schema(db_path_for(r.dataset_id))
