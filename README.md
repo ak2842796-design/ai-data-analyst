@@ -1,5 +1,5 @@
 # AI Data Analyst (Text-to-SQL + RAG + LangGraph)
-
+![demo](screenshot.png)
 Ask business questions in plain English and get the SQL, a result table, a chart and a short written insight, from the Olist Brazilian e-commerce database (~100k orders, 9 tables).
 
 ## Results
